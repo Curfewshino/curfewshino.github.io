@@ -1,0 +1,2639 @@
+---
+import Base from '../../layouts/Base.astro';
+import {
+  BOARD_REV_B_NAME,
+  FIXED_ENC_GPIO,
+  FIXED_LED_GPIO,
+  FIXED_SW_GPIO,
+  FIXED_WS2812B_GPIO,
+  LED_GAME_PROFILES,
+  SW_COUNT,
+  WS2812B_ZONES,
+} from '../../lib/controller/settings';
+
+const isDev = import.meta.env.DEV;
+const profileList = Object.values(LED_GAME_PROFILES);
+---
+
+<Base
+  title="FluffyFlash Configurator"
+  description="Configure keybinds, per-button debounce, encoders, Simulator mode LEDs, and switch bounce analysis for FluffyFlash V3 right in your browser."
+>
+  <a class="back" href="/tools/">← All tools</a>
+  <h1 style="margin-top:1rem">FluffyFlash Configurator</h1>
+  <p class="lede">
+    Configure your FluffyFlash V3 controller in Chrome or Edge without reflashing.
+  </p>
+
+  <!-- Connection bar (stays visible for all auto-detected board revisions) -->
+  <section class="cfg-connect" aria-label="Controller connection">
+    <div class="cfg-status-row">
+      <div class="cfg-status-main">
+        <span class="cfg-dot" id="conn-dot" data-state="disconnected"></span>
+        <strong id="conn-title">Not connected</strong>
+      </div>
+      <div class="cfg-badges">
+        <span class="tag" id="badge-board">Auto-detect (Rev A / Rev B)</span>
+        <span class="tag" id="badge-mode" hidden>Gamepad</span>
+        <span class="tag" id="badge-fw" hidden></span>
+        <span class="status" id="badge-spice" hidden>Simulator live</span>
+        <span class="status" id="badge-dirty" hidden>Unsaved</span>
+        <span class="status" id="badge-reboot" hidden>Reboot needed</span>
+      </div>
+    </div>
+
+    <div class="cfg-actions">
+      <button type="button" class="btn-primary" id="btn-connect">Connect controller</button>
+      {isDev && (
+        <button type="button" class="btn-ghost" id="btn-demo">Try demo (dev)</button>
+      )}
+      <button type="button" class="btn-ghost" id="btn-disconnect" hidden>Disconnect</button>
+    </div>
+
+    <p class="cfg-note muted" id="webhid-warning" hidden>
+      WebHID is not available in this browser. Open this page in Chrome or Edge to connect to your controller.
+    </p>
+  </section>
+
+  <!-- Floating notification toast -->
+  <div class="cfg-toast" id="cfg-toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- Auto-detected Rev B placeholder panel -->
+  <section id="panel-rev-b" class="empty rev-placeholder" hidden>
+    <h2 style="margin:0 0 .5rem">{BOARD_REV_B_NAME} detected</h2>
+    <p>This board was automatically recognized as {BOARD_REV_B_NAME}.</p>
+    <p class="muted">
+      Full configuration support for Rev B is reserved here and will activate once the Rev B hardware layout and features are finalized.
+    </p>
+  </section>
+
+  <!-- Rev A configurator panel -->
+  <div id="panel-rev-a">
+
+    <!-- Live input tester -->
+    <section class="cfg-section" aria-label="Live input tester">
+      <div class="section-head">
+        <h2>Live input</h2>
+        <div class="section-head-right">
+          <span class="meta" id="live-hint">Connect your board to test switches and encoders</span>
+          <button
+            type="button"
+            class="btn-ghost btn-signal-toggle"
+            id="btn-signal-toggle"
+            aria-expanded="false"
+            aria-controls="signal-panel"
+          >
+            Signal Analysis
+          </button>
+        </div>
+      </div>
+
+      <div class="live-buttons" id="live-buttons">
+        {Array.from({ length: SW_COUNT }, (_, i) => (
+          <button
+            type="button"
+            class="live-btn"
+            data-live-sw={i}
+            title={`BTN ${i + 1} (GP${FIXED_SW_GPIO[i]})`}
+          >
+            <span class="live-btn-id">B{i + 1}</span>
+            <span class="live-btn-pin">GP{FIXED_SW_GPIO[i]}</span>
+          </button>
+        ))}
+      </div>
+
+      <div class="live-encoders">
+        {[0, 1].map((idx) => (
+          <div class="live-enc">
+            <svg class="enc-dial" viewBox="0 0 64 64" aria-hidden="true">
+              <circle cx="32" cy="32" r="26" class="enc-track" />
+              <line x1="32" y1="32" x2="32" y2="9" class="enc-needle" id={`enc-needle-${idx}`} />
+              <circle cx="32" cy="32" r="3" class="enc-hub" />
+            </svg>
+            <div class="live-enc-meta">
+              <div class="live-enc-name">
+                {idx === 0 ? 'Left encoder' : 'Right encoder'}
+                <span class="meta mono">GP{FIXED_ENC_GPIO[idx]}/{FIXED_ENC_GPIO[idx] + 1}</span>
+              </div>
+              <div class="meta mono" id={`enc-readout-${idx}`}>pos 0 · raw 0</div>
+              {isDev && (
+                <div class="demo-spin" data-demo-only hidden>
+                  <button type="button" class="btn-mini" data-spin-enc={idx} data-spin-delta="-24">CCW</button>
+                  <button type="button" class="btn-mini" data-spin-enc={idx} data-spin-delta="24">CW</button>
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {isDev && (
+        <div class="demo-bar" data-demo-only hidden>
+          <button type="button" class="btn-mini" id="btn-demo-spice">Toggle Simulator HID signal</button>
+        </div>
+      )}
+
+      <!-- Signal Analysis (live switch bounce graphs) -->
+      <div class="signal-panel" id="signal-panel" hidden>
+        <div class="signal-top">
+          <div>
+            <h3>Signal Analysis</h3>
+            <p class="meta" style="margin:.15rem 0 0">
+              1 µs raw GPIO capture vs debounced output to measure mechanical switch bounce.
+            </p>
+          </div>
+          <div class="signal-controls">
+            <span class="tag" id="sig-status-tag">Idle</span>
+            <select id="sig-window" aria-label="Oscilloscope time window">
+              <option value="10">10 ms window</option>
+              <option value="25" selected>25 ms window</option>
+              <option value="50">50 ms window</option>
+            </select>
+            <div class="sig-mode-group" role="group" aria-label="Captured burst view">
+              <button type="button" class="btn-mini" id="sig-view-latest" aria-pressed="true">Latest</button>
+              <button type="button" class="btn-mini" id="sig-view-worst" aria-pressed="false">Peak</button>
+            </div>
+            <label class="sig-follow-label">
+              <input type="checkbox" id="sig-auto-follow" checked />
+              <span>Auto-follow</span>
+            </label>
+            <button type="button" class="btn-mini" id="sig-pause">Pause</button>
+            <button type="button" class="btn-mini" id="sig-clear">Clear</button>
+            {isDev && (
+              <button type="button" class="btn-mini" id="sig-demo-bounce" data-demo-only hidden>
+                Simulate bounce
+              </button>
+            )}
+          </div>
+        </div>
+
+        <!-- Zoomed logic-analyzer oscilloscope for selected button -->
+        <div class="sig-scope-wrap">
+          <div class="sig-scope-head">
+            <strong id="sig-selected-title">BTN 1 (GP{FIXED_SW_GPIO[0]})</strong>
+            <span class="meta mono" id="sig-burst-meta">Press any button to capture bounce waveform</span>
+          </div>
+          <canvas id="sig-scope-canvas" class="sig-scope-canvas" height="170"></canvas>
+          <div class="sig-metrics" id="sig-metrics">
+            <div class="sig-metric">
+              <span class="meta">Press bounce (p95)</span>
+              <strong class="mono" id="sig-m-last">0.00 ms</strong>
+            </div>
+            <div class="sig-metric">
+              <span class="meta">Release bounce (p95)</span>
+              <strong class="mono" id="sig-m-peak">0.00 ms</strong>
+            </div>
+            <div class="sig-metric">
+              <span class="meta">Chatter / dropouts</span>
+              <strong class="mono" id="sig-m-edges">0</strong>
+            </div>
+            <div class="sig-metric">
+              <span class="meta">Current debounce</span>
+              <strong class="mono" id="sig-m-curdb">10.0 ms</strong>
+            </div>
+            <div class="sig-metric">
+              <span class="meta">Suggested</span>
+              <div class="sig-suggest-row">
+                <strong class="mono" id="sig-m-rec">Test first</strong>
+                <button type="button" class="btn-mini" id="sig-apply-one" disabled>Apply</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live graph for all 11 buttons -->
+        <div class="sig-all-head">
+          <span>All buttons live trace (click a button to inspect)</span>
+          <button type="button" class="btn-mini" id="sig-apply-all" disabled>Apply suggested to all tested</button>
+        </div>
+        <div class="sig-grid" id="sig-grid">
+          {Array.from({ length: SW_COUNT }, (_, i) => (
+            <button
+              type="button"
+              class="sig-row"
+              data-sig-sw={i}
+              data-selected={i === 0 ? 'true' : 'false'}
+            >
+              <div class="sig-row-id">
+                <span class="mini-dot" data-sig-dot={i}></span>
+                <span class="sig-row-name">B{i + 1}</span>
+              </div>
+              <canvas class="sig-spark" data-sig-spark={i} height="28"></canvas>
+              <div class="sig-bar-wrap" title="Peak bounce vs current debounce">
+                <div class="sig-bar-fill" data-sig-bar={i}></div>
+              </div>
+              <div class="sig-row-stats mono" data-sig-stat={i}>
+                <span>0.0 ms</span>
+                <span class="meta">0 edges</span>
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- Settings form -->
+    <form class="cfg-form" id="cfg-form" novalidate>
+      <!-- 1. Mode & startup -->
+      <section class="cfg-section">
+        <h2>Mode &amp; startup</h2>
+        <div class="cfg-grid">
+          <div class="field field-wide">
+            <label for="f-controller-name">
+              Controller name (USB / Simulator) <span class="tag tag-hint">Reboot</span>
+            </label>
+            <div class="all-debounce-row">
+              <input
+                id="f-controller-name"
+                type="text"
+                maxlength="31"
+                placeholder="Leave blank for auto: Mayo's {Game} Controller or Fluffy Flash Rev A V3"
+              />
+              <div class="preset-pills" role="group" aria-label="Quick controller name presets">
+                <button type="button" class="btn-mini" data-name-preset="">Auto (by game)</button>
+                <button type="button" class="btn-mini" data-name-preset="Fluffy Flash Rev A V3">Fluffy Flash Rev A V3</button>
+                <button type="button" class="btn-mini" data-name-preset="Mayo's SDVX Controller">Mayo's SDVX Controller</button>
+                <button type="button" class="btn-mini" data-name-preset="Mayo's IIDX Controller">Mayo's IIDX Controller</button>
+                <button type="button" class="btn-mini" data-name-preset="Mayo's Pop'n Controller">Mayo's Pop'n Controller</button>
+              </div>
+            </div>
+            <span class="field-sub meta" id="sub-controller-name">
+              USB name seen by Spice / Windows: "Fluffy Flash Rev A V3" (auto from game profile)
+            </span>
+          </div>
+
+          <div class="field">
+            <label for="f-default-mode">
+              Default USB mode <span class="tag tag-hint">Reboot</span>
+            </label>
+            <select id="f-default-mode">
+              <option value="0">Gamepad (Joystick + HID Lights)</option>
+              <option value="1">Keyboard &amp; Mouse (NKRO + HID Lights)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="f-activity-timeout">
+              Activity LED timeout (ms) <span class="tag tag-hint">Live</span>
+            </label>
+            <input id="f-activity-timeout" type="number" min="10" max="5000" step="10" />
+            <span class="field-sub meta">Pico onboard LED (GP25) hold duration</span>
+          </div>
+        </div>
+
+        <div class="toggle-list">
+          <label class="toggle-row">
+            <span>
+              <strong>Onboard activity LED</strong>
+              <span class="meta">Blink GP25 whenever any switch or encoder moves.</span>
+            </span>
+            <input id="f-activity-led" type="checkbox" />
+          </label>
+        </div>
+
+        <div class="boot-guide">
+          <div class="boot-guide-head">
+            <strong>Boot button-hold overrides</strong>
+            <span class="tag tag-hint">Always enabled</span>
+          </div>
+          <p class="meta" style="margin:.2rem 0 .65rem">
+            Hold one of these buttons while plugging in the controller to override settings for that session without changing flash:
+          </p>
+          <ul class="boot-guide-list">
+            <li><kbd>BTN 1</kbd><span>Toggle Gamepad / Keyboard &amp; Mouse output mode</span></li>
+            <li><kbd>BTN 2</kbd><span>Switch idle RGB effect (Color Cycle / Turbocharger)</span></li>
+            <li><kbd>BTN 9</kbd><span>Toggle the WS2812B RGB strip on or off</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- 2. Switches, keybinds & per-button debounce -->
+      <section class="cfg-section">
+        <div class="section-head" style="margin-bottom:1rem">
+          <h2 style="margin:0">Switches, keybinds &amp; debounce</h2>
+          <button type="button" class="btn-link" id="btn-jump-signal">Open Signal Analysis</button>
+        </div>
+        <div class="cfg-grid">
+          <div class="field">
+            <label for="f-debounce-mode">
+              Debounce algorithm <span class="tag tag-hint">Live</span>
+            </label>
+            <select id="f-debounce-mode">
+              <option value="0">Asymmetric Eager (0 ms press, debounced release)</option>
+              <option value="2">Symmetric Eager (0 ms press &amp; release, lockout)</option>
+              <option value="1">Deferred (adds debounce lag, noisy switch fallback)</option>
+            </select>
+            <span class="field-sub meta">Asymmetric Eager protects holds; Symmetric Eager gives fastest release on gold switches.</span>
+          </div>
+
+          <div class="field">
+            <label for="f-debounce-all">
+              Set debounce for all buttons (ms) <span class="tag tag-hint">Live</span>
+            </label>
+            <div class="all-debounce-row">
+              <input id="f-debounce-all" type="number" min="0" max="100" step="0.5" value="10" />
+              <div class="preset-pills">
+                {[2, 3, 5, 8, 10, 15].map((ms) => (
+                  <button type="button" class="btn-mini" data-db-preset={ms}>{ms}ms</button>
+                ))}
+              </div>
+            </div>
+            <span class="field-sub meta" id="sub-debounce-summary">All 11 buttons set to 10.0 ms</span>
+          </div>
+        </div>
+
+        <p class="meta" style="margin:1.25rem 0 .25rem">
+          Click any keycap and press a key on your keyboard to bind it immediately (Escape cancels). Adjust individual button debounce on the right.
+        </p>
+
+        <div class="map-head">
+          <span>Switch</span>
+          <span>Keybind <span class="tag tag-hint">Live</span></span>
+          <span>Debounce (ms) <span class="tag tag-hint">Live</span></span>
+        </div>
+        <div class="map-rows">
+          {Array.from({ length: SW_COUNT }, (_, i) => (
+            <div class="map-row" data-sw-row={i}>
+              <div class="map-label">
+                <span class="mini-dot" data-row-dot={i}></span>
+                <span>BTN {i + 1}</span>
+                <span class="meta mono pin-note">GP{FIXED_SW_GPIO[i]}</span>
+              </div>
+              <button
+                type="button"
+                class="keycap-btn"
+                data-keycap={i}
+                aria-label={`Set keyboard keybind for button ${i + 1}`}
+              >
+                D
+              </button>
+              <div class="db-cell">
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.5"
+                  class="mono"
+                  data-sw-db={i}
+                  aria-label={`Button ${i + 1} debounce in milliseconds`}
+                />
+                <span class="meta">ms</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <!-- 3. LED & Simulator mode -->
+      <section class="cfg-section">
+        <h2>LEDs &amp; Simulator mode</h2>
+        <div class="cfg-grid">
+          <div class="field">
+            <label for="f-led-mode">
+              LED sync mode <span class="tag tag-hint">Live</span>
+            </label>
+            <select id="f-led-mode">
+              <option value="0">Simulator Auto (in-game HID sync + reactive fallback)</option>
+              <option value="1">Simulator Strict (in-game HID sync only)</option>
+              <option value="2">Reactive only (local LEDs &amp; idle RGB)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="f-led-profile">
+              Simulator game profile <span class="tag tag-hint">Reboot</span>
+            </label>
+            <select id="f-led-profile">
+              {profileList.map((p) => (
+                <option value={p.id}>{p.name}</option>
+              ))}
+            </select>
+            <span class="field-sub meta" id="sub-led-profile"></span>
+          </div>
+
+          <div class="field">
+            <label for="f-reactive-timeout">
+              HID to reactive fallback timeout (ms) <span class="tag tag-hint">Live</span>
+            </label>
+            <input id="f-reactive-timeout" type="number" min="10" max="10000" step="50" />
+            <span class="field-sub meta">Used in Simulator Auto mode when game stops sending</span>
+          </div>
+
+          <div class="field">
+            <label for="f-rgb-mode">
+              Idle WS2812B effect <span class="tag tag-hint">Live</span>
+            </label>
+            <select id="f-rgb-mode">
+              <option value="0">Color Cycle</option>
+              <option value="1">Turbocharger (encoder reactive)</option>
+              <option value="2">Breathing (fade in / fade out)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="f-rgb-count">
+              WS2812B LED count <span class="tag tag-hint">Live</span>
+            </label>
+            <input id="f-rgb-count" type="number" min="2" max="64" step="2" />
+            <span class="field-sub meta" id="sub-rgb-count">5 LEDs per zone (GP{FIXED_WS2812B_GPIO}, {WS2812B_ZONES} zones)</span>
+          </div>
+        </div>
+
+        <div class="toggle-list">
+          <label class="toggle-row">
+            <span>
+              <strong>Button LED fade in / fade out <span class="tag tag-hint">Live</span></strong>
+              <span class="meta">Smoothly ramp all 10 button LEDs on press, release, and Simulator transitions.</span>
+            </span>
+            <input id="f-led-fade-enabled" type="checkbox" />
+          </label>
+
+          <label class="toggle-row">
+            <span>
+              <strong>Enable WS2812B RGB strip</strong>
+              <span class="meta">Controls the GP{FIXED_WS2812B_GPIO} strip for both Simulator RGB sync and idle effects.</span>
+            </span>
+            <input id="f-rgb-enabled" type="checkbox" />
+          </label>
+        </div>
+
+        <div class="cfg-grid" id="fade-timing-row" style="margin-top:1rem">
+          <div class="field">
+            <label for="f-led-fade-in">
+              LED fade-in duration (ms) <span class="tag tag-hint">Live</span>
+            </label>
+            <input id="f-led-fade-in" type="number" min="0" max="2000" step="10" />
+            <span class="field-sub meta">0 ms = instant on when pressed</span>
+          </div>
+
+          <div class="field">
+            <label for="f-led-fade-out">
+              LED fade-out duration (ms) <span class="tag tag-hint">Live</span>
+            </label>
+            <input id="f-led-fade-out" type="number" min="0" max="2000" step="10" />
+            <span class="field-sub meta">Trailing glow duration on release</span>
+          </div>
+        </div>
+
+        <!-- Simulator light map preview -->
+        <div class="spice-map" id="spice-map">
+          <div class="spice-map-head">
+            <span>Simulator HID light labels (fixed 10 LEDs + 2 RGB zones)</span>
+            <span class="meta mono">LED GP{FIXED_LED_GPIO.join(',')}</span>
+          </div>
+          <div class="spice-chips" id="spice-chips"></div>
+        </div>
+      </section>
+
+      <!-- 4. Encoders & mouse -->
+      <section class="cfg-section">
+        <h2>Encoders &amp; mouse</h2>
+        <div class="cfg-grid">
+          <div class="field">
+            <label for="f-enc-ppr">
+              Hardware encoder PPR <span class="tag tag-hint">Live</span>
+            </label>
+            <input id="f-enc-ppr" type="number" min="1" max="4096" step="1" />
+            <span class="field-sub meta" id="sub-enc-ppr">Physical 360 PPR (1440 raw 4x counts/rev)</span>
+          </div>
+
+          <div class="field">
+            <label for="f-mouse-sens">
+              Mouse sensitivity multiplier <span class="tag tag-hint">Live</span>
+            </label>
+            <input id="f-mouse-sens" type="number" min="1" max="32" step="1" />
+            <span class="field-sub meta">Used in Keyboard &amp; Mouse mode</span>
+          </div>
+
+          <div class="field field-wide">
+            <label for="f-enc-divider">
+              Encoder resolution divider (step smoothness) <span class="tag tag-hint">Live</span>
+            </label>
+            <div class="all-debounce-row">
+              <input id="f-enc-divider" type="number" min="1" max="100" step="1" />
+              <div class="preset-pills" role="group" aria-label="Quick encoder divider presets">
+                <button type="button" class="btn-mini" data-enc-div-preset="1">1x (Full)</button>
+                <button type="button" class="btn-mini" data-enc-div-preset="2">÷2</button>
+                <button type="button" class="btn-mini" data-enc-div-preset="4">÷4</button>
+                <button type="button" class="btn-mini" data-enc-div-preset="5">÷5</button>
+                <button type="button" class="btn-mini" data-enc-div-preset="10">÷10</button>
+                <button type="button" class="btn-mini" data-enc-div-preset="16">÷16</button>
+              </div>
+            </div>
+            <span class="field-sub meta" id="sub-enc-divider">
+              256 axis steps/rev (full 360° turn, full smoothness)
+            </span>
+          </div>
+        </div>
+
+        <div class="toggle-list">
+          <label class="toggle-row">
+            <span>
+              <strong>Reverse left encoder (GP{FIXED_ENC_GPIO[0]}/{FIXED_ENC_GPIO[0] + 1})</strong>
+              <span class="meta">Invert direction on encoder 0.</span>
+            </span>
+            <input id="f-enc-rev-0" type="checkbox" />
+          </label>
+
+          <label class="toggle-row">
+            <span>
+              <strong>Reverse right encoder (GP{FIXED_ENC_GPIO[1]}/{FIXED_ENC_GPIO[1] + 1})</strong>
+              <span class="meta">Invert direction on encoder 1.</span>
+            </span>
+            <input id="f-enc-rev-1" type="checkbox" />
+          </label>
+
+          <label class="toggle-row">
+            <span>
+              <strong>Encoder PIO debouncing <span class="tag tag-hint">Reboot</span></strong>
+              <span class="meta">Reduce PIO clock divider (5000) for noisy mechanical encoders.</span>
+            </span>
+            <input id="f-enc-debounce" type="checkbox" />
+          </label>
+        </div>
+      </section>
+
+      <!-- Validation errors -->
+      <div class="cfg-errors" id="cfg-errors" role="alert" hidden></div>
+
+      <!-- Footer actions -->
+      <section class="cfg-footer-bar">
+        <div class="cfg-actions">
+          <button type="submit" class="btn-primary" id="btn-save" disabled>Save to flash</button>
+          <button type="button" class="btn-ghost" id="btn-reboot" disabled>Reboot</button>
+          <button type="button" class="btn-ghost" id="btn-revert" disabled>Revert</button>
+          <button type="button" class="btn-ghost" id="btn-defaults">Factory defaults</button>
+        </div>
+
+        <div class="cfg-utilities">
+          <button type="button" class="btn-link" id="btn-export">Export JSON</button>
+          <button type="button" class="btn-link" id="btn-import">Import JSON</button>
+          <input type="file" id="file-import" accept="application/json,.json" hidden />
+          <button type="button" class="btn-link" id="btn-bootsel" disabled>Enter BOOTSEL</button>
+        </div>
+      </section>
+    </form>
+  </div>
+</Base>
+
+<script>
+  import { DOM_CODE_TO_HID, keycodeLabel } from '../../lib/controller/keycodes';
+  import {
+    DemoControllerClient,
+    WebHidControllerClient,
+    isWebHidSupported,
+    type ControllerClient,
+    type DeviceInfo,
+    type LiveState,
+  } from '../../lib/controller/protocol';
+  import {
+    FIXED_SW_GPIO,
+    FIXED_WS2812B_GPIO,
+    LED_GAME_PROFILES,
+    SW_COUNT,
+    WS2812B_ZONES,
+    cloneSettings,
+    createDefaultSettings,
+    exportSettingsJson,
+    getRebootReasons,
+    parseSettingsJson,
+    resolveControllerName,
+    settingsEqual,
+    validateSettings,
+    type ControllerSettings,
+    type DebounceMode,
+    type LedGameProfile,
+    type LedMode,
+    type RgbMode,
+  } from '../../lib/controller/settings';
+  import {
+    SignalAnalyzer,
+    effectiveBounceMs,
+    recommendedDebounceMs,
+    type BounceBurst,
+  } from '../../lib/controller/signal';
+
+  const IS_DEV = import.meta.env.DEV;
+
+  let client: ControllerClient | null = null;
+  let deviceInfo: DeviceInfo | null = null;
+  let savedSettings: ControllerSettings = createDefaultSettings();
+  let bootSettings: ControllerSettings = createDefaultSettings();
+  let draftSettings: ControllerSettings = createDefaultSettings();
+  let capturingSw: number | null = null;
+  let liveTimer: number | null = null;
+  let pollingLive = false;
+  let toastTimer: number | null = null;
+  let autoApplyTimer: number | null = null;
+
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+  // Board revision panels (auto-switched on connect)
+  const panelRevA = $('panel-rev-a');
+  const panelRevB = $('panel-rev-b');
+
+  // Elements
+  const connDot = $('conn-dot');
+  const connTitle = $('conn-title');
+  const badgeBoard = $('badge-board');
+  const badgeMode = $('badge-mode');
+  const badgeFw = $('badge-fw');
+  const badgeSpice = $('badge-spice');
+  const badgeDirty = $('badge-dirty');
+  const badgeReboot = $('badge-reboot');
+  const webhidWarning = $('webhid-warning');
+  const liveHint = $('live-hint');
+  const cfgToast = $('cfg-toast');
+
+  const btnConnect = $<HTMLButtonElement>('btn-connect');
+  const btnDemo = document.getElementById('btn-demo') as HTMLButtonElement | null;
+  const btnDemoSpice = document.getElementById('btn-demo-spice') as HTMLButtonElement | null;
+  const btnDisconnect = $<HTMLButtonElement>('btn-disconnect');
+  const btnSave = $<HTMLButtonElement>('btn-save');
+  const btnReboot = $<HTMLButtonElement>('btn-reboot');
+  const btnRevert = $<HTMLButtonElement>('btn-revert');
+  const btnDefaults = $<HTMLButtonElement>('btn-defaults');
+  const btnExport = $<HTMLButtonElement>('btn-export');
+  const btnImport = $<HTMLButtonElement>('btn-import');
+  const fileImport = $<HTMLInputElement>('file-import');
+  const btnBootsel = $<HTMLButtonElement>('btn-bootsel');
+
+  const cfgForm = $<HTMLFormElement>('cfg-form');
+  const cfgErrors = $('cfg-errors');
+
+  const fControllerName = $<HTMLInputElement>('f-controller-name');
+  const fDefaultMode = $<HTMLSelectElement>('f-default-mode');
+  const fActivityTimeout = $<HTMLInputElement>('f-activity-timeout');
+  const fActivityLed = $<HTMLInputElement>('f-activity-led');
+  const fDebounceMode = $<HTMLSelectElement>('f-debounce-mode');
+  const fDebounceAll = $<HTMLInputElement>('f-debounce-all');
+  const fLedMode = $<HTMLSelectElement>('f-led-mode');
+  const fLedProfile = $<HTMLSelectElement>('f-led-profile');
+  const fReactiveTimeout = $<HTMLInputElement>('f-reactive-timeout');
+  const fLedFadeEnabled = $<HTMLInputElement>('f-led-fade-enabled');
+  const fLedFadeIn = $<HTMLInputElement>('f-led-fade-in');
+  const fLedFadeOut = $<HTMLInputElement>('f-led-fade-out');
+  const fRgbEnabled = $<HTMLInputElement>('f-rgb-enabled');
+  const fRgbMode = $<HTMLSelectElement>('f-rgb-mode');
+  const fRgbCount = $<HTMLInputElement>('f-rgb-count');
+  const fEncPpr = $<HTMLInputElement>('f-enc-ppr');
+  const fEncDivider = $<HTMLInputElement>('f-enc-divider');
+  const fMouseSens = $<HTMLInputElement>('f-mouse-sens');
+  const fEncRev0 = $<HTMLInputElement>('f-enc-rev-0');
+  const fEncRev1 = $<HTMLInputElement>('f-enc-rev-1');
+  const fEncDebounce = $<HTMLInputElement>('f-enc-debounce');
+
+  const subControllerName = $('sub-controller-name');
+  const subDebounceSummary = $('sub-debounce-summary');
+  const subLedProfile = $('sub-led-profile');
+  const subRgbCount = $('sub-rgb-count');
+  const subEncPpr = $('sub-enc-ppr');
+  const subEncDivider = $('sub-enc-divider');
+  const spiceChips = $('spice-chips');
+
+  const keycapBtns = Array.from({ length: SW_COUNT }, (_, i) =>
+    document.querySelector<HTMLButtonElement>(`[data-keycap="${i}"]`)!,
+  );
+  const swDbInputs = Array.from({ length: SW_COUNT }, (_, i) =>
+    document.querySelector<HTMLInputElement>(`[data-sw-db="${i}"]`)!,
+  );
+  const liveBtnEls = Array.from({ length: SW_COUNT }, (_, i) =>
+    document.querySelector<HTMLButtonElement>(`[data-live-sw="${i}"]`)!,
+  );
+  const rowDotEls = Array.from({ length: SW_COUNT }, (_, i) =>
+    document.querySelector<HTMLElement>(`[data-row-dot="${i}"]`)!,
+  );
+
+  function showToast(message: string, isError = false): void {
+    cfgToast.textContent = message;
+    cfgToast.dataset.kind = isError ? 'error' : 'info';
+    cfgToast.hidden = false;
+    if (toastTimer !== null) window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => {
+      cfgToast.hidden = true;
+    }, 3600);
+  }
+
+  function formatMs(us: number): string {
+    const ms = us / 1000;
+    return Number.isInteger(ms) ? String(ms) : ms.toFixed(1);
+  }
+
+  function renderSpiceMap(profileId: LedGameProfile): void {
+    const profile = LED_GAME_PROFILES[profileId];
+    subLedProfile.textContent = profile.summary;
+    const items = [
+      ...profile.buttons.map((label, idx) => `<span class="tag">L${idx + 1}: ${label}</span>`),
+      `<span class="tag">RGB1: ${profile.rgbZones[0]}</span>`,
+      `<span class="tag">RGB2: ${profile.rgbZones[1]}</span>`,
+    ];
+    spiceChips.innerHTML = items.join('');
+  }
+
+  function updateHelperLabels(s: ControllerSettings): void {
+    const effectiveName = resolveControllerName(s, deviceInfo?.boardRev ?? 0);
+    const isAutoName = s.controllerName.trim().length === 0;
+    subControllerName.textContent = isAutoName
+      ? `USB name seen by Spice / Windows: "${effectiveName}" (auto from Simulator game profile)`
+      : `USB name seen by Spice / Windows: "${effectiveName}" (custom)`;
+
+    const allSame = s.swDebounceUs.every((v) => v === s.swDebounceUs[0]);
+    if (allSame) {
+      const msStr = (s.swDebounceUs[0] / 1000).toFixed(1);
+      subDebounceSummary.textContent = `All ${SW_COUNT} buttons set to ${msStr} ms`;
+      fDebounceAll.value = formatMs(s.swDebounceUs[0]);
+    } else {
+      const minMs = (Math.min(...s.swDebounceUs) / 1000).toFixed(1);
+      const maxMs = (Math.max(...s.swDebounceUs) / 1000).toFixed(1);
+      subDebounceSummary.textContent = `Custom per-button values (${minMs} ms to ${maxMs} ms)`;
+    }
+
+    const safePpr = Math.max(1, s.encPpr || 1);
+    const safeDiv = Math.max(1, Math.min(100, s.encDivider || 1));
+    const effPpr = safePpr / safeDiv;
+    const effPprStr = Number.isInteger(effPpr) ? String(effPpr) : effPpr.toFixed(1);
+    const axisSteps = safeDiv <= 1 ? 256 : Math.max(2, Math.floor((256 + Math.floor(safeDiv / 2)) / safeDiv));
+    subEncPpr.textContent = `Physical ${safePpr} PPR (${safePpr * 4} raw 4x counts/rev)`;
+    subEncDivider.textContent =
+      safeDiv === 1
+        ? `${axisSteps} axis steps/rev (full 360° turn, full smoothness · ${effPprStr} PPR)`
+        : `${axisSteps} axis steps/rev (full 360° turn, ${safeDiv}x coarser · effective ${effPprStr} PPR)`;
+    const perZone = Math.floor(s.ws2812bLedSize / WS2812B_ZONES);
+    subRgbCount.textContent = `${perZone} LEDs per zone (GP${FIXED_WS2812B_GPIO}, ${WS2812B_ZONES} zones)`;
+    fLedFadeIn.disabled = !s.ledFadeEnabled;
+    fLedFadeOut.disabled = !s.ledFadeEnabled;
+    renderSpiceMap(s.ledGameProfile);
+  }
+
+  function writeForm(s: ControllerSettings): void {
+    fControllerName.value = s.controllerName;
+    fDefaultMode.value = String(s.defaultMode);
+    fActivityTimeout.value = formatMs(s.activityTimeoutUs);
+    fActivityLed.checked = s.activityLedEnabled;
+    fDebounceMode.value = String(s.debounceMode);
+    fLedMode.value = String(s.ledMode);
+    fLedProfile.value = String(s.ledGameProfile);
+    fReactiveTimeout.value = formatMs(s.reactiveTimeoutUs);
+    fLedFadeEnabled.checked = s.ledFadeEnabled;
+    fLedFadeIn.value = String(s.ledFadeInMs);
+    fLedFadeOut.value = String(s.ledFadeOutMs);
+    fLedFadeIn.disabled = !s.ledFadeEnabled;
+    fLedFadeOut.disabled = !s.ledFadeEnabled;
+    fRgbEnabled.checked = s.rgbEnabled;
+    fRgbMode.value = String(s.rgbMode);
+    fRgbCount.value = String(s.ws2812bLedSize);
+    fEncPpr.value = String(s.encPpr);
+    fEncDivider.value = String(s.encDivider);
+    fMouseSens.value = String(s.mouseSens);
+    fEncRev0.checked = s.encRev[0];
+    fEncRev1.checked = s.encRev[1];
+    fEncDebounce.checked = s.encDebounce;
+
+    for (let i = 0; i < SW_COUNT; i++) {
+      keycapBtns[i].textContent = keycodeLabel(s.swKeycode[i]);
+      swDbInputs[i].value = formatMs(s.swDebounceUs[i]);
+    }
+
+    updateHelperLabels(s);
+    refreshStatus();
+  }
+
+  function readForm(): ControllerSettings {
+    const dbModeNum = Number(fDebounceMode.value);
+    const ledModeNum = Number(fLedMode.value);
+    const ledProfNum = Number(fLedProfile.value);
+    const rgbModeNum = Number(fRgbMode.value);
+    return {
+      defaultMode: fDefaultMode.value === '1' ? 1 : 0,
+      debounceMode: (dbModeNum === 1 || dbModeNum === 2 ? dbModeNum : 0) as DebounceMode,
+      ledMode: (ledModeNum === 1 || ledModeNum === 2 ? ledModeNum : 0) as LedMode,
+      ledGameProfile: (ledProfNum >= 1 && ledProfNum <= 3 ? ledProfNum : 0) as LedGameProfile,
+      bootOverrides: true,
+      activityLedEnabled: fActivityLed.checked,
+      rgbEnabled: fRgbEnabled.checked,
+      rgbMode: (rgbModeNum === 1 || rgbModeNum === 2 ? rgbModeNum : 0) as RgbMode,
+      encDebounce: fEncDebounce.checked,
+      encRev: [fEncRev0.checked, fEncRev1.checked],
+      mouseSens: Number(fMouseSens.value),
+      reactiveTimeoutUs: Math.round(Number(fReactiveTimeout.value) * 1000),
+      activityTimeoutUs: Math.round(Number(fActivityTimeout.value) * 1000),
+      encPpr: Number(fEncPpr.value),
+      encDivider: Math.round(Number(fEncDivider.value)),
+      ws2812bLedSize: Number(fRgbCount.value),
+      ledFadeEnabled: fLedFadeEnabled.checked,
+      ledFadeInMs: Math.round(Number(fLedFadeIn.value)),
+      ledFadeOutMs: Math.round(Number(fLedFadeOut.value)),
+      swKeycode: [...draftSettings.swKeycode],
+      swDebounceUs: swDbInputs.map((el) => Math.round(Number(el.value) * 1000)),
+      controllerName: fControllerName.value,
+    };
+  }
+
+  function refreshStatus(): void {
+    const issues = validateSettings(draftSettings);
+    if (issues.length > 0) {
+      cfgErrors.hidden = false;
+      cfgErrors.innerHTML = issues.map((x) => `<div>${x.message}</div>`).join('');
+    } else {
+      cfgErrors.hidden = true;
+      cfgErrors.textContent = '';
+    }
+
+    const connected = client !== null;
+    const dirty = !settingsEqual(draftSettings, savedSettings);
+    const rebootReasons = getRebootReasons(bootSettings, draftSettings);
+
+    badgeDirty.hidden = !connected || !dirty;
+    badgeReboot.hidden = !connected || rebootReasons.length === 0;
+    if (rebootReasons.length > 0) {
+      badgeReboot.title = `Save and reboot required for: ${rebootReasons.join(', ')}`;
+    }
+
+    const valid = issues.length === 0;
+    btnSave.disabled = !connected || !valid;
+    btnReboot.disabled = !connected;
+    btnRevert.disabled = !connected || !dirty;
+    btnBootsel.disabled = !connected;
+  }
+
+  async function pushLiveUpdate(notice?: string): Promise<void> {
+    const issues = validateSettings(draftSettings);
+    if (issues.length > 0) return;
+
+    if (!client) {
+      if (notice) showToast(notice);
+      return;
+    }
+
+    try {
+      const res = await client.writeAndApplyConfig(draftSettings);
+      if (notice) {
+        showToast(
+          res.rebootRequired
+            ? `${notice} (save and reboot to apply USB/descriptor change)`
+            : `${notice} (live on controller)`,
+        );
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to apply live change.', true);
+    }
+  }
+
+  function scheduleLiveApply(notice?: string): void {
+    if (autoApplyTimer !== null) window.clearTimeout(autoApplyTimer);
+    autoApplyTimer = window.setTimeout(() => {
+      autoApplyTimer = null;
+      void pushLiveUpdate(notice);
+    }, 120);
+  }
+
+  function renderLiveState(state: LiveState): void {
+    for (let i = 0; i < SW_COUNT; i++) {
+      const pressed = ((state.buttonsMask >> i) & 1) === 1;
+      liveBtnEls[i].dataset.pressed = pressed ? 'true' : 'false';
+      rowDotEls[i].dataset.pressed = pressed ? 'true' : 'false';
+    }
+    for (let i = 0; i < 2; i++) {
+      const deg = (state.encPos[i] / 256) * 360;
+      const needle = document.getElementById(`enc-needle-${i}`);
+      if (needle) {
+        needle.setAttribute('transform', `rotate(${deg.toFixed(1)} 32 32)`);
+      }
+      const readout = document.getElementById(`enc-readout-${i}`);
+      if (readout) {
+        readout.textContent = `pos ${state.encPos[i]} · raw ${state.encRaw[i]}`;
+      }
+    }
+    badgeMode.textContent = state.activeMode === 1 ? 'Keyboard & Mouse' : 'Gamepad';
+    badgeSpice.hidden = !state.hidLightsActive;
+  }
+
+  function clearLiveState(): void {
+    renderLiveState({
+      buttonsMask: 0,
+      encPos: [0, 0],
+      encRaw: [0, 0],
+      activeMode: draftSettings.defaultMode,
+      hidLightsActive: false,
+    });
+  }
+
+  function stopLivePolling(): void {
+    if (liveTimer !== null) {
+      window.clearInterval(liveTimer);
+      liveTimer = null;
+    }
+    pollingLive = false;
+  }
+
+  function startLivePolling(): void {
+    stopLivePolling();
+    liveTimer = window.setInterval(async () => {
+      if (!client || pollingLive) return;
+      pollingLive = true;
+      try {
+        const state = await client.getLiveState();
+        renderLiveState(state);
+      } catch {
+        // Disconnect listener cleans up.
+      } finally {
+        pollingLive = false;
+      }
+    }, 50);
+  }
+
+  function setConnectedUi(activeClient: ControllerClient | null, info: DeviceInfo | null): void {
+    const connected = activeClient !== null && info !== null;
+    const isRevB = connected && info.boardRev === 1;
+    panelRevA.hidden = isRevB;
+    panelRevB.hidden = !isRevB;
+
+    connDot.dataset.state = connected ? (info.isDemo ? 'demo' : 'connected') : 'disconnected';
+    connTitle.textContent = connected ? info.productName : 'Not connected';
+    badgeBoard.textContent = connected ? info.boardName : 'Auto-detect (Rev A / Rev B)';
+
+    btnConnect.hidden = connected;
+    if (btnDemo) btnDemo.hidden = connected;
+    btnDisconnect.hidden = !connected;
+
+    badgeMode.hidden = !connected;
+    badgeFw.hidden = !connected;
+    if (!connected || isRevB) badgeSpice.hidden = true;
+
+    if (connected) {
+      badgeMode.textContent = info.activeMode === 1 ? 'Keyboard & Mouse' : 'Gamepad';
+      badgeFw.textContent = info.firmwareVersion;
+      liveHint.textContent = info.isDemo
+        ? 'Dev demo: click buttons or CW/CCW to simulate inputs'
+        : 'Live telemetry from your connected board';
+    } else {
+      liveHint.textContent = 'Connect your board to test switches and encoders';
+    }
+
+    if (IS_DEV) {
+      document.querySelectorAll<HTMLElement>('[data-demo-only]').forEach((el) => {
+        el.hidden = !(connected && info.isDemo);
+      });
+      liveBtnEls.forEach((el) => {
+        el.classList.toggle('is-interactive', Boolean(connected && info.isDemo));
+      });
+    }
+
+    refreshStatus();
+  }
+
+  async function attachClient(nextClient: ControllerClient): Promise<void> {
+    if (client) await client.disconnect();
+    client = nextClient;
+    client.onDisconnect(() => {
+      stopLivePolling();
+      stopSignalPolling();
+      client = null;
+      deviceInfo = null;
+      clearLiveState();
+      setConnectedUi(null, null);
+      updateSignalStatusTag();
+      if (signalOpen) renderSignalUi();
+      showToast('Controller disconnected.');
+    });
+
+    deviceInfo = await client.getInfo();
+    if (deviceInfo.boardRev === 1) {
+      setConnectedUi(client, deviceInfo);
+      showToast(`Auto-detected ${deviceInfo.boardName} (${deviceInfo.firmwareVersion}).`);
+      return;
+    }
+
+    const cfg = await client.readConfig();
+    savedSettings = cloneSettings(cfg);
+    bootSettings = cloneSettings(cfg);
+    draftSettings = cloneSettings(cfg);
+    writeForm(draftSettings);
+    setConnectedUi(client, deviceInfo);
+    startLivePolling();
+    updateSignalStatusTag();
+    if (signalOpen) {
+      await client.setSignalCapture(true).catch(() => {});
+      startSignalLoop();
+    }
+    showToast(`Auto-detected ${deviceInfo.boardName}: ${deviceInfo.productName} (${deviceInfo.firmwareVersion}).`);
+  }
+
+  // WebHID availability check
+  if (!isWebHidSupported()) {
+    webhidWarning.hidden = false;
+    btnConnect.disabled = true;
+  }
+
+  // Global debounce control sets all 11 buttons at once
+  function applyAllDebounce(ms: number): void {
+    const clamped = Math.max(0, Math.min(100, ms));
+    const us = Math.round(clamped * 1000);
+    draftSettings.swDebounceUs = Array.from({ length: SW_COUNT }, () => us);
+    for (let i = 0; i < SW_COUNT; i++) {
+      swDbInputs[i].value = formatMs(us);
+    }
+    fDebounceAll.value = formatMs(us);
+    updateHelperLabels(draftSettings);
+    refreshStatus();
+    scheduleLiveApply(`All buttons debounce set to ${formatMs(us)} ms`);
+  }
+
+  fDebounceAll.addEventListener('change', () => {
+    const ms = Number(fDebounceAll.value);
+    if (Number.isFinite(ms)) applyAllDebounce(ms);
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-name-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextName = btn.dataset.namePreset ?? '';
+      draftSettings.controllerName = nextName;
+      fControllerName.value = nextName;
+      updateHelperLabels(draftSettings);
+      refreshStatus();
+      const resolved = resolveControllerName(draftSettings, deviceInfo?.boardRev ?? 0);
+      scheduleLiveApply(
+        nextName === ''
+          ? `Controller name set to Auto ("${resolved}")`
+          : `Controller name set to "${resolved}"`,
+      );
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-db-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ms = Number(btn.dataset.dbPreset);
+      if (Number.isFinite(ms)) applyAllDebounce(ms);
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-enc-div-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const div = Number(btn.dataset.encDivPreset);
+      if (!Number.isInteger(div) || div < 1 || div > 100) return;
+      draftSettings.encDivider = div;
+      fEncDivider.value = String(div);
+      updateHelperLabels(draftSettings);
+      refreshStatus();
+      const eff = draftSettings.encPpr / div;
+      const effStr = Number.isInteger(eff) ? String(eff) : eff.toFixed(1);
+      scheduleLiveApply(
+        div === 1
+          ? `Encoder divider set to 1x (effective ${effStr} PPR)`
+          : `Encoder divider set to ÷${div} (effective ${effStr} PPR)`,
+      );
+    });
+  });
+
+  // Form changes auto-apply live when connected
+  cfgForm.addEventListener('change', (e) => {
+    if (e.target === fDebounceAll || e.target === fileImport) return;
+    draftSettings = readForm();
+    updateHelperLabels(draftSettings);
+    refreshStatus();
+
+    const target = e.target as HTMLElement;
+    let label = 'Settings updated';
+    if (target === fControllerName) {
+      const resolved = resolveControllerName(draftSettings, deviceInfo?.boardRev ?? 0);
+      label = draftSettings.controllerName.trim() === ''
+        ? `Controller name set to Auto ("${resolved}")`
+        : `Controller name set to "${resolved}"`;
+    } else if (target === fDebounceMode) {
+      const dbNames = ['Asymmetric Eager', 'Deferred', 'Symmetric Eager'];
+      label = `Debounce algorithm set to ${dbNames[draftSettings.debounceMode] ?? 'Asymmetric Eager'}`;
+    } else if (target === fLedMode) {
+      const names = ['Simulator Auto', 'Simulator Strict', 'Reactive only'];
+      label = `LED mode set to ${names[draftSettings.ledMode]}`;
+    } else if (target === fLedProfile) {
+      label = `Simulator profile set to ${LED_GAME_PROFILES[draftSettings.ledGameProfile].name}`;
+    } else if (target === fLedFadeEnabled) {
+      label = `LED fade in/out ${draftSettings.ledFadeEnabled ? 'enabled' : 'disabled'}`;
+    } else if (target === fLedFadeIn || target === fLedFadeOut) {
+      label = `LED fade set to ${draftSettings.ledFadeInMs} ms in / ${draftSettings.ledFadeOutMs} ms out`;
+    } else if (target === fRgbMode) {
+      const rgbNames = ['Color Cycle', 'Turbocharger', 'Breathing (fade in/out)'];
+      label = `Idle RGB effect set to ${rgbNames[draftSettings.rgbMode]}`;
+    } else if (target === fDefaultMode) {
+      label = `Default mode set to ${draftSettings.defaultMode === 1 ? 'Keyboard & Mouse' : 'Gamepad'}`;
+    } else if (target === fEncDivider || target === fEncPpr) {
+      const div = Math.max(1, draftSettings.encDivider || 1);
+      const eff = Math.max(1, draftSettings.encPpr || 1) / div;
+      const effStr = Number.isInteger(eff) ? String(eff) : eff.toFixed(1);
+      label =
+        div === 1
+          ? `Encoder set to ${effStr} PPR (1x full)`
+          : `Encoder divider set to ÷${div} (effective ${effStr} PPR)`;
+    } else if (target.hasAttribute('data-sw-db')) {
+      const idx = Number(target.getAttribute('data-sw-db'));
+      label = `BTN ${idx + 1} debounce set to ${formatMs(draftSettings.swDebounceUs[idx])} ms`;
+    }
+    scheduleLiveApply(label);
+  });
+
+  cfgForm.addEventListener('input', (e) => {
+    if (e.target === fDebounceAll || e.target === fileImport) return;
+    draftSettings = readForm();
+    updateHelperLabels(draftSettings);
+    refreshStatus();
+  });
+
+  // Click-to-bind keycap (no dropdown, no separate Bind button)
+  function stopCapture(): void {
+    if (capturingSw === null) return;
+    keycapBtns[capturingSw].textContent = keycodeLabel(draftSettings.swKeycode[capturingSw]);
+    keycapBtns[capturingSw].dataset.capturing = 'false';
+    capturingSw = null;
+  }
+
+  keycapBtns.forEach((btn, idx) => {
+    btn.addEventListener('click', () => {
+      if (capturingSw === idx) {
+        stopCapture();
+        return;
+      }
+      stopCapture();
+      capturingSw = idx;
+      btn.textContent = 'Press any key...';
+      btn.dataset.capturing = 'true';
+    });
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (capturingSw === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.code === 'Escape') {
+      stopCapture();
+      showToast('Keybind capture cancelled.');
+      return;
+    }
+    const hid = DOM_CODE_TO_HID[e.code];
+    if (hid === undefined) {
+      showToast(`Key "${e.code}" is not mapped to a USB HID keycode.`, true);
+      stopCapture();
+      return;
+    }
+    const idx = capturingSw;
+    draftSettings.swKeycode[idx] = hid;
+    stopCapture();
+    refreshStatus();
+    void pushLiveUpdate(`BTN ${idx + 1} keybind changed to ${keycodeLabel(hid)}`);
+  });
+
+  // Connection & action buttons
+  btnConnect.addEventListener('click', async () => {
+    try {
+      const next = await WebHidControllerClient.requestAndConnect();
+      await attachClient(next);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to connect.', true);
+    }
+  });
+
+  if (IS_DEV && btnDemo) {
+    btnDemo.addEventListener('click', async () => {
+      await attachClient(new DemoControllerClient());
+    });
+  }
+
+  btnDisconnect.addEventListener('click', async () => {
+    if (!client) return;
+    stopLivePolling();
+    stopSignalPolling();
+    if (signalOpen) {
+      await client.setSignalCapture(false).catch(() => {});
+    }
+    await client.disconnect();
+    client = null;
+    deviceInfo = null;
+    clearLiveState();
+    setConnectedUi(null, null);
+    updateSignalStatusTag();
+    if (signalOpen) renderSignalUi();
+    showToast('Disconnected.');
+  });
+
+  cfgForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!client) return;
+    try {
+      const res = await client.writeAndApplyConfig(draftSettings);
+      await client.saveFlash();
+      savedSettings = cloneSettings(draftSettings);
+      refreshStatus();
+      showToast(
+        res.rebootRequired
+          ? 'Saved to flash. Click Reboot to apply USB mode or Simulator descriptor changes.'
+          : 'Settings saved to flash.',
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to save settings.', true);
+    }
+  });
+
+  btnReboot.addEventListener('click', async () => {
+    if (!client) return;
+    try {
+      await client.reboot();
+      if (IS_DEV && client.isDemo) {
+        deviceInfo = await client.getInfo();
+        const cfg = await client.readConfig();
+        savedSettings = cloneSettings(cfg);
+        bootSettings = cloneSettings(cfg);
+        draftSettings = cloneSettings(cfg);
+        writeForm(draftSettings);
+        setConnectedUi(client, deviceInfo);
+        showToast(`Rebooted into ${deviceInfo.activeMode === 1 ? 'Keyboard & Mouse' : 'Gamepad'} mode.`);
+      } else {
+        showToast('Rebooting controller. Reconnect after USB re-enumerates.');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Reboot failed.', true);
+    }
+  });
+
+  btnRevert.addEventListener('click', () => {
+    draftSettings = cloneSettings(savedSettings);
+    writeForm(draftSettings);
+    void pushLiveUpdate('Reverted to last saved settings');
+  });
+
+  btnDefaults.addEventListener('click', async () => {
+    if (client && window.confirm('Reset all settings on the controller to factory defaults?')) {
+      try {
+        const defaults = await client.resetDefaults();
+        savedSettings = cloneSettings(defaults);
+        draftSettings = cloneSettings(defaults);
+        writeForm(draftSettings);
+        showToast('Factory defaults restored and saved to flash.');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Reset failed.', true);
+      }
+    } else if (!client) {
+      draftSettings = createDefaultSettings();
+      writeForm(draftSettings);
+      showToast('Loaded factory defaults.');
+    }
+  });
+
+  btnBootsel.addEventListener('click', async () => {
+    if (!client) return;
+    if (!window.confirm('Reboot the Pico into BOOTSEL flashing mode?')) return;
+    try {
+      await client.enterBootsel();
+      showToast('Board rebooted into BOOTSEL mode.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to enter BOOTSEL.', true);
+    }
+  });
+
+  btnExport.addEventListener('click', () => {
+    const json = exportSettingsJson(draftSettings);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'fluffyflash-v3-config.json';
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Exported fluffyflash-v3-config.json.');
+  });
+
+  btnImport.addEventListener('click', () => fileImport.click());
+
+  fileImport.addEventListener('change', async () => {
+    const file = fileImport.files?.[0];
+    fileImport.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      draftSettings = parseSettingsJson(text);
+      writeForm(draftSettings);
+      await pushLiveUpdate(`Imported ${file.name}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid JSON profile.', true);
+    }
+  });
+
+  // Dev-only demo interactions
+  if (IS_DEV) {
+    liveBtnEls.forEach((btn, idx) => {
+      btn.addEventListener('click', () => {
+        if (client instanceof DemoControllerClient) {
+          client.toggleDemoButton(idx);
+        }
+      });
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-spin-enc]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!(client instanceof DemoControllerClient)) return;
+        const idx = Number(btn.dataset.spinEnc) === 1 ? 1 : 0;
+        const delta = Number(btn.dataset.spinDelta) || 0;
+        client.spinDemoEncoder(idx, delta);
+      });
+    });
+
+    btnDemoSpice?.addEventListener('click', () => {
+      if (client instanceof DemoControllerClient) {
+        client.toggleDemoSpiceSignal();
+      }
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Signal Analysis (microsecond raw vs debounced switch bounce graphs)
+  // ------------------------------------------------------------------
+  const analyzer = new SignalAnalyzer();
+  let signalOpen = false;
+  let signalPaused = false;
+  let signalSelectedSw = 0;
+  let signalViewMode: 'latest' | 'worst' = 'latest';
+  let signalWindowMs = 25;
+  let signalPollTimer: number | null = null;
+  let signalPolling = false;
+  let signalRafId: number | null = null;
+
+  const btnSignalToggle = $<HTMLButtonElement>('btn-signal-toggle');
+  const btnJumpSignal = $<HTMLButtonElement>('btn-jump-signal');
+  const signalPanel = $('signal-panel');
+  const sigStatusTag = $('sig-status-tag');
+  const sigWindowSelect = $<HTMLSelectElement>('sig-window');
+  const sigViewLatest = $<HTMLButtonElement>('sig-view-latest');
+  const sigViewWorst = $<HTMLButtonElement>('sig-view-worst');
+  const sigAutoFollow = $<HTMLInputElement>('sig-auto-follow');
+  const sigPauseBtn = $<HTMLButtonElement>('sig-pause');
+  const sigClearBtn = $<HTMLButtonElement>('sig-clear');
+  const sigDemoBounceBtn = document.getElementById('sig-demo-bounce') as HTMLButtonElement | null;
+  const sigSelectedTitle = $('sig-selected-title');
+  const sigBurstMeta = $('sig-burst-meta');
+  const sigScopeCanvas = $<HTMLCanvasElement>('sig-scope-canvas');
+  const sigMLast = $('sig-m-last');
+  const sigMPeak = $('sig-m-peak');
+  const sigMEdges = $('sig-m-edges');
+  const sigMCurDb = $('sig-m-curdb');
+  const sigMRec = $('sig-m-rec');
+  const sigApplyOne = $<HTMLButtonElement>('sig-apply-one');
+  const sigApplyAll = $<HTMLButtonElement>('sig-apply-all');
+
+  const sigRowBtns = Array.from({ length: SW_COUNT }, (_, i) =>
+    document.querySelector<HTMLButtonElement>(`[data-sig-sw="${i}"]`)!,
+  );
+  const sigDotEls = Array.from({ length: SW_COUNT }, (_, i) =>
+    document.querySelector<HTMLElement>(`[data-sig-dot="${i}"]`)!,
+  );
+  const sigSparkCanvases = Array.from({ length: SW_COUNT }, (_, i) =>
+    document.querySelector<HTMLCanvasElement>(`[data-sig-spark="${i}"]`)!,
+  );
+  const sigBarEls = Array.from({ length: SW_COUNT }, (_, i) =>
+    document.querySelector<HTMLElement>(`[data-sig-bar="${i}"]`)!,
+  );
+  const sigStatEls = Array.from({ length: SW_COUNT }, (_, i) =>
+    document.querySelector<HTMLElement>(`[data-sig-stat="${i}"]`)!,
+  );
+
+  function getThemeColors() {
+    const cs = getComputedStyle(document.documentElement);
+    return {
+      bg: cs.getPropertyValue('--bg').trim() || '#faf8f4',
+      ink: cs.getPropertyValue('--ink').trim() || '#1c1b18',
+      muted: cs.getPropertyValue('--muted').trim() || '#6a675f',
+      rule: cs.getPropertyValue('--rule').trim() || '#e4e0d5',
+      accent: cs.getPropertyValue('--accent').trim() || '#b84a27',
+      tagbg: cs.getPropertyValue('--tagbg').trim() || '#f1eee6',
+    };
+  }
+
+  function selectSignalButton(idx: number): void {
+    signalSelectedSw = Math.max(0, Math.min(SW_COUNT - 1, idx));
+    for (let i = 0; i < SW_COUNT; i++) {
+      sigRowBtns[i].dataset.selected = i === signalSelectedSw ? 'true' : 'false';
+    }
+    sigSelectedTitle.textContent = `BTN ${signalSelectedSw + 1} (GP${FIXED_SW_GPIO[signalSelectedSw]})`;
+    renderSignalUi();
+  }
+
+  function updateSignalStatusTag(): void {
+    if (!signalOpen) {
+      sigStatusTag.textContent = 'Idle';
+    } else if (!client) {
+      sigStatusTag.textContent = 'Not connected';
+    } else if (signalPaused) {
+      sigStatusTag.textContent = 'Paused';
+    } else {
+      sigStatusTag.textContent = 'Capturing 1 µs';
+    }
+  }
+
+  function drawScopeCanvas(burst: BounceBurst | null, debounceMs: number): void {
+    const canvas = sigScopeCanvas;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const width = Math.max(280, Math.floor(canvas.clientWidth || 640));
+    const height = 170;
+    if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    const colors = getThemeColors();
+    const padL = 48;
+    const padR = 14;
+    const padT = 18;
+    const padB = 26;
+    const plotW = width - padL - padR;
+    const plotH = height - padT - padB;
+    const winUs = signalWindowMs * 1000;
+    const preUs = Math.round(winUs * 0.08); // 8% pre-trigger margin so edge 0 is clear
+    const totalUs = winUs + preUs;
+
+    const xOfUs = (dtUs: number) => padL + ((dtUs + preUs) / totalUs) * plotW;
+
+    // Background
+    ctx.fillStyle = colors.bg;
+    ctx.fillRect(0, 0, width, height);
+
+    // Shaded current debounce window [0, debounceMs]
+    const x0 = xOfUs(0);
+    const xDb = Math.min(padL + plotW, xOfUs(debounceMs * 1000));
+    if (xDb > x0) {
+      ctx.fillStyle = colors.tagbg;
+      ctx.fillRect(x0, padT, xDb - x0, plotH);
+    }
+
+    // Shaded measured bounce span [0, bounceDurationMs]
+    if (burst && burst.bounceDurationMs > 0) {
+      const xB = Math.min(padL + plotW, xOfUs(burst.bounceDurationMs * 1000));
+      ctx.save();
+      ctx.globalAlpha = 0.14;
+      ctx.fillStyle = colors.accent;
+      ctx.fillRect(x0, padT, Math.max(2, xB - x0), plotH);
+      ctx.restore();
+    }
+
+    // Vertical gridlines
+    const stepMs = signalWindowMs <= 10 ? 2 : signalWindowMs <= 25 ? 5 : 10;
+    ctx.strokeStyle = colors.rule;
+    ctx.lineWidth = 1;
+    ctx.font = '11px ui-monospace, Consolas, monospace';
+    ctx.fillStyle = colors.muted;
+    ctx.textAlign = 'center';
+    for (let ms = 0; ms <= signalWindowMs; ms += stepMs) {
+      const gx = Math.round(xOfUs(ms * 1000)) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(gx, padT);
+      ctx.lineTo(gx, padT + plotH);
+      ctx.stroke();
+      ctx.fillText(`${ms}ms`, gx, height - 8);
+    }
+
+    // Debounce boundary marker
+    if (debounceMs > 0 && debounceMs <= signalWindowMs) {
+      const gx = Math.round(xOfUs(debounceMs * 1000)) + 0.5;
+      ctx.save();
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = colors.muted;
+      ctx.beginPath();
+      ctx.moveTo(gx, padT);
+      ctx.lineTo(gx, padT + plotH);
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = colors.muted;
+      ctx.textAlign = 'right';
+      ctx.fillText(`DB ${debounceMs.toFixed(1)}ms`, Math.max(padL + 60, gx - 4), padT + 11);
+    }
+
+    // Lane geometry: top lane = RAW GPIO, bottom lane = DEBOUNCED
+    const rawHighY = padT + 20;
+    const rawLowY = padT + Math.floor(plotH * 0.44);
+    const outHighY = padT + Math.floor(plotH * 0.58);
+    const outLowY = padT + plotH - 8;
+
+    // Lane divider
+    ctx.strokeStyle = colors.rule;
+    ctx.beginPath();
+    ctx.moveTo(padL, Math.floor(padT + plotH * 0.51) + 0.5);
+    ctx.lineTo(padL + plotW, Math.floor(padT + plotH * 0.51) + 0.5);
+    ctx.stroke();
+
+    // Lane labels
+    ctx.textAlign = 'right';
+    ctx.fillStyle = colors.accent;
+    ctx.fillText('RAW', padL - 8, (rawHighY + rawLowY) / 2 + 4);
+    ctx.fillStyle = colors.ink;
+    ctx.fillText('OUT', padL - 8, (outHighY + outLowY) / 2 + 4);
+
+    if (!burst) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = colors.muted;
+      ctx.font = '12px inherit';
+      ctx.fillText(
+        client ? 'Press this button to capture its bounce waveform' : 'Connect controller to capture live waveforms',
+        padL + plotW / 2,
+        padT + plotH / 2 + 4,
+      );
+      ctx.restore();
+      return;
+    }
+
+    // Draw RAW step trace
+    const rawEvents = burst.events.filter((e) => e.rawChanged);
+    ctx.strokeStyle = colors.accent;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let curRaw = burst.initialRaw;
+    ctx.moveTo(padL, curRaw ? rawHighY : rawLowY);
+    for (const ev of rawEvents) {
+      if (ev.dtUs > winUs) break;
+      const x = xOfUs(ev.dtUs);
+      ctx.lineTo(x, curRaw ? rawHighY : rawLowY);
+      curRaw = ev.raw;
+      ctx.lineTo(x, curRaw ? rawHighY : rawLowY);
+    }
+    ctx.lineTo(padL + plotW, curRaw ? rawHighY : rawLowY);
+    ctx.stroke();
+
+    // Draw OUT (debounced) step trace
+    const cookedEvents = burst.events.filter((e) => e.cookedChanged);
+    ctx.strokeStyle = colors.ink;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let curCooked = burst.initialCooked;
+    ctx.moveTo(padL, curCooked ? outHighY : outLowY);
+    for (const ev of cookedEvents) {
+      if (ev.dtUs > winUs) break;
+      const x = xOfUs(ev.dtUs);
+      ctx.lineTo(x, curCooked ? outHighY : outLowY);
+      curCooked = ev.cooked;
+      ctx.lineTo(x, curCooked ? outHighY : outLowY);
+    }
+    ctx.lineTo(padL + plotW, curCooked ? outHighY : outLowY);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawSparkline(idx: number): void {
+    const canvas = sigSparkCanvases[idx];
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const width = Math.max(70, Math.floor(canvas.clientWidth || 120));
+    const height = 28;
+    if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    const colors = getThemeColors();
+    ctx.clearRect(0, 0, width, height);
+
+    const btn = analyzer.buttons[idx];
+    const spanUs = 2_000_000; // 2.0 s rolling window
+    const nowUs = analyzer.nowUs;
+    const highY = 6;
+    const lowY = height - 6;
+
+    // Baseline
+    ctx.strokeStyle = colors.rule;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, lowY + 0.5);
+    ctx.lineTo(width, lowY + 0.5);
+    ctx.stroke();
+
+    // Reconstruct raw trace over [nowUs - spanUs, nowUs]
+    const rawEvents = btn.recentEvents.filter((e) => e.rawChanged);
+    let level = btn.raw;
+    // Walk backwards to infer state at start of window
+    for (let k = rawEvents.length - 1; k >= 0; k--) {
+      const age = (nowUs - rawEvents[k].tsUs) >>> 0;
+      if (age <= spanUs) {
+        level = !rawEvents[k].raw;
+      } else {
+        break;
+      }
+    }
+
+    ctx.strokeStyle = colors.accent;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(0, level ? highY : lowY);
+    for (const ev of rawEvents) {
+      const age = (nowUs - ev.tsUs) >>> 0;
+      if (age > spanUs || age >= 0x80000000) continue;
+      const x = ((spanUs - age) / spanUs) * width;
+      ctx.lineTo(x, level ? highY : lowY);
+      level = ev.raw;
+      ctx.lineTo(x, level ? highY : lowY);
+    }
+    ctx.lineTo(width, level ? highY : lowY);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function renderSignalUi(): void {
+    const selected = analyzer.buttons[signalSelectedSw];
+    const curDbMs = (draftSettings.swDebounceUs[signalSelectedSw] ?? 10000) / 1000;
+    const burst = signalViewMode === 'worst' ? selected.worstBurst : selected.lastBurst;
+
+    drawScopeCanvas(burst, curDbMs);
+
+    if (burst) {
+      const kindLabel =
+        burst.kind === 'press'
+          ? 'Press'
+          : burst.kind === 'release'
+            ? 'Release'
+            : burst.kind === 'dropout'
+              ? 'Hold dropout'
+              : 'Glitch';
+      sigBurstMeta.textContent = `${kindLabel} · ${burst.bounceDurationMs.toFixed(2)} ms · ${burst.bounceEdges} chatter ${burst.bounceEdges === 1 ? 'edge' : 'edges'}`;
+    } else {
+      sigBurstMeta.textContent = 'Press any button to capture bounce waveform (8 ms burst gap)';
+    }
+
+    const effMs = effectiveBounceMs(selected);
+    const recMs = recommendedDebounceMs(effMs);
+    const pressStat = selected.pressCount > 0 ? selected.p95PressMs : (selected.lastBurst?.kind === 'press' ? selected.lastBounceMs : 0);
+    const relStat = selected.releaseCount > 0 ? selected.p95ReleaseMs : (selected.lastBurst?.kind === 'release' ? selected.lastBounceMs : 0);
+    sigMLast.textContent = selected.pressCount > 0 || selected.lastBurst?.kind === 'press'
+      ? `${pressStat.toFixed(2)} ms`
+      : '—';
+    sigMPeak.textContent = selected.releaseCount > 0 || selected.lastBurst?.kind === 'release'
+      ? `${relStat.toFixed(2)} ms`
+      : '—';
+    sigMEdges.textContent = selected.holdDropouts > 0
+      ? `${selected.lastBounceEdges} · ${selected.holdDropouts} drop`
+      : `${selected.lastBounceEdges} (peak ${selected.maxBounceEdges})`;
+    sigMCurDb.textContent = `${curDbMs.toFixed(1)} ms`;
+    const tested = selected.transitions > 0 || selected.lastBurst !== null;
+    sigMRec.textContent = tested ? `${recMs.toFixed(1)} ms` : 'Test first';
+    sigApplyOne.disabled = !tested;
+
+    let anyTested = false;
+    for (let i = 0; i < SW_COUNT; i++) {
+      const b = analyzer.buttons[i];
+      const bTested = b.transitions > 0 || b.lastBurst !== null;
+      if (bTested) anyTested = true;
+      sigDotEls[i].dataset.pressed = b.raw ? 'true' : 'false';
+      drawSparkline(i);
+
+      const bEffMs = effectiveBounceMs(b);
+      const dbMs = Math.max(0.5, (draftSettings.swDebounceUs[i] ?? 10000) / 1000);
+      const ratio = Math.min(1, bEffMs / Math.max(dbMs, 10));
+      sigBarEls[i].style.width = `${Math.round(ratio * 100)}%`;
+      sigBarEls[i].dataset.warn = bEffMs >= dbMs ? 'true' : 'false';
+
+      const subText = b.holdDropouts > 0
+        ? `${b.holdDropouts} ${b.holdDropouts === 1 ? 'dropout' : 'dropouts'}`
+        : `${b.maxBounceEdges} ${b.maxBounceEdges === 1 ? 'bounce' : 'bounces'}`;
+      sigStatEls[i].innerHTML =
+        `<span>${bEffMs.toFixed(1)} ms</span>` +
+        `<span class="meta">${subText}</span>`;
+    }
+    sigApplyAll.disabled = !anyTested;
+  }
+
+  function stopSignalPolling(): void {
+    if (signalPollTimer !== null) {
+      window.clearInterval(signalPollTimer);
+      signalPollTimer = null;
+    }
+    if (signalRafId !== null) {
+      window.cancelAnimationFrame(signalRafId);
+      signalRafId = null;
+    }
+    signalPolling = false;
+  }
+
+  function startSignalLoop(): void {
+    stopSignalPolling();
+    if (!signalOpen) return;
+
+    const pumpFrame = () => {
+      if (!signalOpen) return;
+      renderSignalUi();
+      signalRafId = window.requestAnimationFrame(pumpFrame);
+    };
+    signalRafId = window.requestAnimationFrame(pumpFrame);
+
+    signalPollTimer = window.setInterval(async () => {
+      if (!signalOpen || signalPaused || !client || signalPolling) return;
+      signalPolling = true;
+      try {
+        for (let drain = 0; drain < 6; drain++) {
+          const batch = await client.readSignalBatch();
+          const touched = analyzer.ingest(batch);
+          if (sigAutoFollow.checked && touched.length > 0) {
+            const latest = touched[touched.length - 1];
+            if (latest !== signalSelectedSw) {
+              selectSignalButton(latest);
+            }
+          }
+          if (!batch.moreQueued) break;
+        }
+      } catch (err) {
+        if (IS_DEV) console.error('Signal poll error:', err);
+      } finally {
+        signalPolling = false;
+      }
+    }, 35);
+  }
+
+  async function setSignalOpen(open: boolean): Promise<void> {
+    signalOpen = open;
+    signalPanel.hidden = !open;
+    btnSignalToggle.setAttribute('aria-expanded', String(open));
+    btnSignalToggle.dataset.active = open ? 'true' : 'false';
+    updateSignalStatusTag();
+
+    if (client) {
+      try {
+        await client.setSignalCapture(open);
+      } catch {
+        // Ignore if firmware doesn't support or disconnected
+      }
+    }
+
+    if (open) {
+      selectSignalButton(signalSelectedSw);
+      startSignalLoop();
+    } else {
+      stopSignalPolling();
+    }
+  }
+
+  btnSignalToggle.addEventListener('click', () => {
+    void setSignalOpen(!signalOpen);
+  });
+
+  btnJumpSignal.addEventListener('click', () => {
+    void setSignalOpen(true);
+    signalPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+
+  sigWindowSelect.addEventListener('change', () => {
+    signalWindowMs = Number(sigWindowSelect.value) || 25;
+    renderSignalUi();
+  });
+
+  sigViewLatest.addEventListener('click', () => {
+    signalViewMode = 'latest';
+    sigViewLatest.setAttribute('aria-pressed', 'true');
+    sigViewWorst.setAttribute('aria-pressed', 'false');
+    renderSignalUi();
+  });
+
+  sigViewWorst.addEventListener('click', () => {
+    signalViewMode = 'worst';
+    sigViewLatest.setAttribute('aria-pressed', 'false');
+    sigViewWorst.setAttribute('aria-pressed', 'true');
+    renderSignalUi();
+  });
+
+  sigPauseBtn.addEventListener('click', () => {
+    signalPaused = !signalPaused;
+    sigPauseBtn.textContent = signalPaused ? 'Resume' : 'Pause';
+    updateSignalStatusTag();
+  });
+
+  sigClearBtn.addEventListener('click', () => {
+    analyzer.reset();
+    renderSignalUi();
+    showToast('Cleared bounce analysis history.');
+  });
+
+  sigRowBtns.forEach((btn, idx) => {
+    btn.addEventListener('click', () => {
+      selectSignalButton(idx);
+    });
+  });
+
+  sigApplyOne.addEventListener('click', () => {
+    const b = analyzer.buttons[signalSelectedSw];
+    if (b.transitions === 0 && !b.lastBurst) return;
+    const ms = recommendedDebounceMs(effectiveBounceMs(b));
+    const us = Math.round(ms * 1000);
+    draftSettings.swDebounceUs[signalSelectedSw] = us;
+    swDbInputs[signalSelectedSw].value = formatMs(us);
+    updateHelperLabels(draftSettings);
+    refreshStatus();
+    renderSignalUi();
+    scheduleLiveApply(`BTN ${signalSelectedSw + 1} debounce set to ${formatMs(us)} ms`);
+  });
+
+  sigApplyAll.addEventListener('click', () => {
+    let updated = 0;
+    for (let i = 0; i < SW_COUNT; i++) {
+      const b = analyzer.buttons[i];
+      if (b.transitions === 0 && !b.lastBurst) continue;
+      const ms = recommendedDebounceMs(effectiveBounceMs(b));
+      const us = Math.round(ms * 1000);
+      draftSettings.swDebounceUs[i] = us;
+      swDbInputs[i].value = formatMs(us);
+      updated++;
+    }
+    if (updated === 0) return;
+    updateHelperLabels(draftSettings);
+    refreshStatus();
+    renderSignalUi();
+    scheduleLiveApply(`Applied recommended debounce to ${updated} tested buttons`);
+  });
+
+  if (IS_DEV && sigDemoBounceBtn) {
+    sigDemoBounceBtn.addEventListener('click', () => {
+      if (client instanceof DemoControllerClient) {
+        client.simulateDemoBounce(signalSelectedSw);
+      }
+    });
+  }
+
+  writeForm(draftSettings);
+  clearLiveState();
+</script>
+
+<style>
+  .mono {
+    font-family: ui-monospace, Consolas, monospace;
+  }
+
+  .rev-placeholder {
+    margin-top: 1.5rem;
+  }
+
+  .cfg-connect {
+    margin-top: 1.5rem;
+    padding: 1.25rem 0;
+    border-top: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .cfg-status-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+
+  .cfg-status-main {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    font-weight: 500;
+  }
+
+  .cfg-dot {
+    width: 0.65rem;
+    height: 0.65rem;
+    border-radius: 999px;
+    background: var(--rule);
+    flex: none;
+    transition: background 0.25s;
+  }
+  .cfg-dot[data-state='connected'] {
+    background: var(--accent);
+  }
+  .cfg-dot[data-state='demo'] {
+    background: var(--ink);
+  }
+
+  .cfg-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    align-items: center;
+  }
+
+  .cfg-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 1rem;
+  }
+
+  .cfg-note {
+    margin: 0.85rem 0 0;
+    font-size: 0.9rem;
+  }
+
+  /* Notification toast */
+  .cfg-toast {
+    position: fixed;
+    right: 1.25rem;
+    bottom: 1.25rem;
+    z-index: 40;
+    max-width: min(26rem, calc(100vw - 2.5rem));
+    padding: 0.7rem 1rem;
+    border-radius: 6px;
+    border: 1px solid var(--accent);
+    background: var(--bg);
+    color: var(--ink);
+    font-size: 0.9rem;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  }
+  .cfg-toast[data-kind='error'] {
+    color: var(--accent);
+  }
+
+  .btn-primary,
+  .btn-ghost,
+  .btn-mini {
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 500;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 0.2s, color 0.2s, border-color 0.2s, transform 0.15s;
+  }
+
+  .btn-primary {
+    background: var(--ink);
+    color: var(--bg);
+    border: 1px solid var(--ink);
+    padding: 0.45rem 1.15rem;
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .btn-ghost {
+    background: none;
+    color: var(--ink);
+    border: 1px solid var(--rule);
+    padding: 0.45rem 1rem;
+  }
+  .btn-ghost:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .btn-mini {
+    background: none;
+    color: var(--muted);
+    border: 1px solid var(--rule);
+    padding: 0.22rem 0.65rem;
+    font-size: 0.8rem;
+  }
+  .btn-mini:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .btn-primary:active:not(:disabled),
+  .btn-ghost:active:not(:disabled),
+  .btn-mini:active:not(:disabled),
+  .keycap-btn:active {
+    transform: scale(0.97);
+  }
+
+  .btn-primary:disabled,
+  .btn-ghost:disabled,
+  .btn-link:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+
+  .btn-link {
+    font: inherit;
+    font-size: 0.85rem;
+    color: var(--muted);
+    background: none;
+    border: 0;
+    padding: 0 0 1px;
+    cursor: pointer;
+    border-bottom: 1px solid var(--rule);
+    transition: color 0.2s, border-color 0.2s;
+  }
+  .btn-link:hover:not(:disabled) {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .cfg-section {
+    padding: 1.75rem 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .cfg-section h2 {
+    margin: 0 0 1rem;
+  }
+
+  /* Live input tester */
+  .live-buttons {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(3.4rem, 1fr));
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+  }
+
+  .live-btn {
+    font: inherit;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.1rem;
+    padding: 0.5rem 0.25rem;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ink);
+    cursor: default;
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
+  }
+  .live-btn.is-interactive {
+    cursor: pointer;
+  }
+  .live-btn.is-interactive:hover {
+    border-color: var(--accent);
+  }
+  .live-btn[data-pressed='true'] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--bg);
+  }
+  .live-btn-id {
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+  .live-btn-pin {
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 0.72rem;
+    opacity: 0.75;
+  }
+
+  .live-encoders {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+    margin-top: 1.25rem;
+  }
+
+  .live-enc {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+  }
+
+  .enc-dial {
+    width: 3.25rem;
+    height: 3.25rem;
+    flex: none;
+  }
+  .enc-track {
+    fill: none;
+    stroke: var(--rule);
+    stroke-width: 2.5;
+  }
+  .enc-needle {
+    stroke: var(--accent);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+  }
+  .enc-hub {
+    fill: var(--ink);
+  }
+
+  .live-enc-name {
+    font-size: 0.9rem;
+    font-weight: 500;
+    display: flex;
+    align-items: baseline;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+  }
+
+  .demo-spin {
+    display: flex;
+    gap: 0.4rem;
+    margin-top: 0.4rem;
+  }
+
+  .demo-bar {
+    margin-top: 0.75rem;
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .section-head-right {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+
+  .btn-signal-toggle {
+    padding: 0.32rem 0.85rem;
+    font-size: 0.84rem;
+  }
+  .btn-signal-toggle[data-active='true'] {
+    background: var(--ink);
+    color: var(--bg);
+    border-color: var(--ink);
+  }
+
+  /* Boot override instructions */
+  .boot-guide {
+    margin-top: 1.15rem;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--tagbg);
+  }
+  .boot-guide-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .boot-guide-head strong {
+    font-size: 0.94rem;
+    font-weight: 500;
+  }
+  .boot-guide-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    font-size: 0.88rem;
+  }
+  .boot-guide-list li {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+  }
+  .boot-guide-list kbd {
+    font: 600 0.78rem ui-monospace, Consolas, monospace;
+    padding: 0.14rem 0.45rem;
+    border-radius: 4px;
+    border: 1px solid var(--rule);
+    background: var(--bg);
+    color: var(--ink);
+    flex: none;
+    min-width: 3.6rem;
+    text-align: center;
+  }
+
+  /* Signal Analysis panel */
+  .signal-panel {
+    margin-top: 1.35rem;
+    padding: 1.1rem;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--bg);
+  }
+
+  .signal-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.85rem;
+    flex-wrap: wrap;
+    padding-bottom: 0.85rem;
+    border-bottom: 1px solid var(--rule);
+  }
+  .signal-top h3 {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 500;
+  }
+
+  .signal-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+  }
+  .signal-controls select {
+    font: inherit;
+    font-size: 0.8rem;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    padding: 0.22rem 0.6rem;
+  }
+
+  .sig-mode-group {
+    display: inline-flex;
+    gap: 0.25rem;
+  }
+  .sig-mode-group .btn-mini[aria-pressed='true'] {
+    background: var(--ink);
+    color: var(--bg);
+    border-color: var(--ink);
+  }
+
+  .sig-follow-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.8rem;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 0 0.25rem;
+  }
+  .sig-follow-label input {
+    accent-color: var(--accent);
+  }
+
+  .sig-scope-wrap {
+    margin-top: 0.9rem;
+  }
+  .sig-scope-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.45rem;
+    font-size: 0.88rem;
+  }
+  .sig-scope-canvas {
+    display: block;
+    width: 100%;
+    height: 170px;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+  }
+
+  .sig-metrics {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.6rem;
+    margin-top: 0.7rem;
+    padding: 0.65rem 0.75rem;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--tagbg);
+  }
+  .sig-metric {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+  .sig-metric strong {
+    font-size: 0.88rem;
+    font-weight: 600;
+  }
+  .sig-suggest-row {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+  }
+
+  .sig-all-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+    margin: 1rem 0 0.5rem;
+    font-size: 0.84rem;
+    color: var(--muted);
+  }
+
+  .sig-grid {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--rule);
+  }
+
+  .sig-row {
+    font: inherit;
+    display: grid;
+    grid-template-columns: 3.8rem 1fr 4.8rem 6.8rem;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.36rem 0.5rem;
+    border: 0;
+    border-bottom: 1px solid var(--rule);
+    background: transparent;
+    color: var(--ink);
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  .sig-row:hover {
+    background: var(--tagbg);
+  }
+  .sig-row[data-selected='true'] {
+    background: var(--tagbg);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .sig-row-id {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+  .sig-spark {
+    display: block;
+    width: 100%;
+    height: 28px;
+  }
+  .sig-bar-wrap {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--rule);
+    overflow: hidden;
+  }
+  .sig-bar-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: var(--ink);
+    transition: width 0.15s;
+  }
+  .sig-bar-fill[data-warn='true'] {
+    background: var(--accent);
+  }
+  .sig-row-stats {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    font-size: 0.78rem;
+    line-height: 1.25;
+  }
+
+  /* Form controls */
+  .cfg-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem 1.25rem;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .field-wide {
+    grid-column: 1 / -1;
+  }
+
+  .field label {
+    font-size: 0.9rem;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+  }
+
+  .cfg-form input[type='number'],
+  .cfg-form input[type='text'],
+  .cfg-form select {
+    font: inherit;
+    font-size: 0.92rem;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    padding: 0.5rem 0.65rem;
+    width: 100%;
+    transition: border-color 0.2s;
+  }
+  .cfg-form input[type='number']:focus,
+  .cfg-form input[type='text']:focus,
+  .cfg-form select:focus {
+    border-color: var(--accent);
+    outline: none;
+  }
+  .cfg-form input[type='number']:disabled,
+  .cfg-form input[type='text']:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .field-sub {
+    font-size: 0.8rem;
+  }
+
+  .tag-hint {
+    font-size: 0.7rem;
+    font-weight: 400;
+  }
+
+  .all-debounce-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+
+  .preset-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .toggle-list {
+    display: flex;
+    flex-direction: column;
+    margin-top: 1.25rem;
+    border-top: 1px solid var(--rule);
+  }
+
+  .toggle-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.85rem 0;
+    border-bottom: 1px solid var(--rule);
+    cursor: pointer;
+  }
+  .toggle-row strong {
+    display: block;
+    font-size: 0.95rem;
+    font-weight: 500;
+  }
+  .toggle-row .meta {
+    display: block;
+    margin-top: 0.1rem;
+  }
+  .toggle-row input[type='checkbox'] {
+    width: 1.15rem;
+    height: 1.15rem;
+    accent-color: var(--accent);
+    flex: none;
+    cursor: pointer;
+  }
+
+  /* Switch keybind + per-button debounce table */
+  .map-head {
+    display: grid;
+    grid-template-columns: 8.5rem 1fr 7.5rem;
+    gap: 0.75rem;
+    margin-top: 1rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--rule);
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+
+  .map-rows {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .map-row {
+    display: grid;
+    grid-template-columns: 8.5rem 1fr 7.5rem;
+    gap: 0.75rem;
+    align-items: center;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .map-label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.9rem;
+    font-weight: 500;
+  }
+
+  .pin-note {
+    font-size: 0.76rem;
+    font-weight: 400;
+  }
+
+  .mini-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 999px;
+    background: var(--rule);
+    flex: none;
+    transition: background 0.12s;
+  }
+  .mini-dot[data-pressed='true'] {
+    background: var(--accent);
+  }
+
+  .keycap-btn {
+    font: 500 0.9rem ui-monospace, Consolas, monospace;
+    color: var(--ink);
+    background: var(--tagbg);
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    padding: 0.48rem 0.75rem;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.2s, color 0.2s, background 0.2s, transform 0.12s;
+  }
+  .keycap-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .keycap-btn[data-capturing='true'] {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--bg);
+  }
+
+  .db-cell {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .db-cell input {
+    padding: 0.45rem 0.5rem;
+    text-align: right;
+  }
+
+  /* Spice64 light map preview */
+  .spice-map {
+    margin-top: 1.25rem;
+    padding-top: 0.85rem;
+  }
+  .spice-map-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin-bottom: 0.6rem;
+  }
+  .spice-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  /* Validation & footer actions */
+  .cfg-errors {
+    margin-top: 1.25rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    color: var(--accent);
+    font-size: 0.9rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  .cfg-footer-bar {
+    padding-top: 1.5rem;
+  }
+
+  .cfg-utilities {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.25rem;
+    margin-top: 1rem;
+  }
+
+  @media (max-width: 640px) {
+    .cfg-grid,
+    .live-encoders {
+      grid-template-columns: 1fr;
+    }
+
+    .map-head {
+      display: none;
+    }
+
+    .map-row {
+      grid-template-columns: 6.5rem 1fr 6rem;
+      gap: 0.45rem;
+    }
+
+    .pin-note {
+      display: none;
+    }
+
+    .sig-metrics {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .sig-row {
+      grid-template-columns: 3.4rem 1fr 5.8rem;
+    }
+
+    .sig-bar-wrap {
+      display: none;
+    }
+  }
+</style>

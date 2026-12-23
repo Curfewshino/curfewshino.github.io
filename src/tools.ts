@@ -9,5 +9,10 @@ export interface Tool {
 }
 
 export const TOOLS: Tool[] = [
-  // { slug: 'csv-to-sql', title: 'CSV to SQL', summary: 'Paste a CSV and get INSERT statements.', tags: ['SQL', 'Data'] },
+  {
+    slug: 'fluffyflash',
+    title: 'FluffyFlash Configurator',
+    summary: 'Configure keybinds, per-button debounce, encoders, Simulator mode LEDs, and live switch bounce analysis for FluffyFlash V3 over WebHID.',
+    tags: ['WebHID', 'Hardware', 'Firmware'],
+  },
 ];
